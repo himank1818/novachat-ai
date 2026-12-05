@@ -1,0 +1,16 @@
+{
+  "name": "novachat-ai",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Modern full-stack AI chatbot app with React, Vite, Express, SQLite, streaming, multimodal uploads, and Mock Mode",
+  "scripts": {
+    "install:all": "npm install && npm --prefix backend install && npm --prefix frontend install",
+    "dev": "concurrently -n API,WEB -c cyan,magenta \"npm --prefix backend run dev\" \"npm --prefix frontend run dev\"",
+    "build": "npm --prefix backend run build && npm --prefix frontend run build",
+    "test": "npm --prefix backend test && npm --prefix frontend test",
+    "start": "npm --prefix backend start"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
