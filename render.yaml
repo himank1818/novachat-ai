@@ -3,10 +3,12 @@ services:
     name: novachat-ai
     runtime: node
     plan: free
-    buildCommand: npm install && npm --prefix backend install && npm --prefix frontend install && npm run build
+    buildCommand: npm install --include=dev && npm --prefix backend install --include=dev && npm --prefix frontend install --include=dev && npm run build
     startCommand: npm start
     healthCheckPath: /api/system/health
     envVars:
+      - key: NODE_VERSION
+        value: 22.14.0
       - key: NODE_ENV
         value: production
       - key: PORT

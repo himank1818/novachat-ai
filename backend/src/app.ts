@@ -17,9 +17,20 @@ import { phoneRouter } from './routes/phone.routes.js';
 import { promptRouter } from './routes/prompt.routes.js';
 import { systemRouter } from './routes/system.routes.js';
 
-function isAllowedOrigin(origin: string | undefined): boolean {
+function isAllowedOrigin(origin: string | undefined, requestHost?: string): boolean {
   if (!origin) return true;
-  if (origin === env.CORS_ORIGIN) return true;
+  const configuredOrigins = env.CORS_ORIGIN.split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+  if (configuredOrigins.includes(origin)) return true;
+  if (process.env.RENDER_EXTERNAL_URL && origin === process.env.RENDER_EXTERNAL_URL) return true;
+  if (requestHost) {
+    try {
+      if (new URL(origin).host === requestHost) return true;
+    } catch {
+      // Ignore malformed Origin header
+    }
+  }
   if (env.NODE_ENV !== 'production') {
     if (
       /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$/i.test(
@@ -44,15 +55,13 @@ export function createApp() {
   );
 
   app.use(
-    cors({
-      origin: (origin, callback) => {
-        if (isAllowedOrigin(origin)) {
-          callback(null, true);
-        } else {
-          callback(new Error('Not allowed by CORS'));
-        }
-      },
-      credentials: true,
+    cors((req, callback) => {
+      const origin = req.header('Origin') ?? undefined;
+      if (isAllowedOrigin(origin, req.get('host'))) {
+        callback(null, { origin: true, credentials: true });
+      } else {
+        callback(new Error('Not allowed by CORS'));
+      }
     })
   );
 
