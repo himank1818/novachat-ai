@@ -19,6 +19,10 @@ import type {
   UsageStats,
   User,
 } from '../types';
+import { browserDemo, DEMO_MODELS, DEMO_PERSONAS } from './browserDemo';
+
+const IS_STATIC_DEMO = import.meta.env.VITE_STATIC_DEMO === 'true';
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 
 export class ApiError extends Error {
   status: number;
@@ -39,7 +43,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
   let res: Response;
   try {
-    res = await fetch(path, {
+    res = await fetch(`${API_BASE}${path}`, {
       ...init,
       headers,
       credentials: 'include',
@@ -93,7 +97,7 @@ async function readSseStream(
 ): Promise<void> {
   let res: Response;
   try {
-    res = await fetch(url, {
+    res = await fetch(`${API_BASE}${url}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
@@ -157,30 +161,77 @@ async function readSseStream(
   }
 }
 
+async function runDemoStream(
+  chatId: string,
+  content: string,
+  modelId: string,
+  signal: AbortSignal,
+  handlers: StreamHandlers
+): Promise<void> {
+  const { userMsg, aiMsg, chatTitle } = browserDemo.saveDemoTurn(chatId, content, modelId);
+  handlers.onMeta?.({
+    userMessage: userMsg,
+    assistantMessageId: aiMsg.id,
+    modelId,
+    chatTitle,
+    phoneCommand: aiMsg.phoneCommand,
+  });
+  const tokens = aiMsg.content.match(/\S+\s*/g) ?? [aiMsg.content];
+  for (const tok of tokens) {
+    if (signal.aborted) break;
+    handlers.onChunk?.(tok);
+    await new Promise((r) => setTimeout(r, 14));
+  }
+  handlers.onDone?.({
+    messageId: aiMsg.id,
+    status: signal.aborted ? 'stopped' : 'complete',
+    mode: 'mock',
+    createdAt: aiMsg.createdAt,
+  });
+}
+
 export const api = {
   getSystemModels: () =>
-    request<{ models: AIModel[]; anyLiveConfigured: boolean }>('/api/system/models'),
-  getPersonas: () => request<{ personas: Persona[] }>('/api/system/personas'),
+    IS_STATIC_DEMO
+      ? Promise.resolve({ models: DEMO_MODELS, anyLiveConfigured: false })
+      : request<{ models: AIModel[]; anyLiveConfigured: boolean }>('/api/system/models'),
+  getPersonas: () =>
+    IS_STATIC_DEMO
+      ? Promise.resolve({ personas: DEMO_PERSONAS })
+      : request<{ personas: Persona[] }>('/api/system/personas'),
   getSharedChat: (shareId: string) => request<SharedChatData>(`/api/system/share/${shareId}`),
 
-  getMe: () => request<{ user: User | null }>('/api/auth/me'),
+  getMe: () =>
+    IS_STATIC_DEMO ? Promise.resolve(browserDemo.getMe()) : request<{ user: User | null }>('/api/auth/me'),
   signup: (payload: { name: string; email: string; password: string }) =>
-    request<{ user: User }>('/api/auth/signup', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    IS_STATIC_DEMO
+      ? Promise.resolve(browserDemo.login(payload.email))
+      : request<{ user: User }>('/api/auth/signup', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }),
   login: (payload: { email: string; password: string }) =>
-    request<{ user: User }>('/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-  guestLogin: () => request<{ user: User }>('/api/auth/guest', { method: 'POST' }),
+    IS_STATIC_DEMO
+      ? Promise.resolve(browserDemo.login(payload.email))
+      : request<{ user: User }>('/api/auth/login', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }),
+  guestLogin: () =>
+    IS_STATIC_DEMO
+      ? Promise.resolve(browserDemo.guestLogin())
+      : request<{ user: User }>('/api/auth/guest', { method: 'POST' }),
   upgradeGuest: (payload: { name: string; email: string; password: string }) =>
-    request<{ user: User }>('/api/auth/upgrade-guest', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-  logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+    IS_STATIC_DEMO
+      ? Promise.resolve(browserDemo.login(payload.email))
+      : request<{ user: User }>('/api/auth/upgrade-guest', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }),
+  logout: () =>
+    IS_STATIC_DEMO
+      ? Promise.resolve(browserDemo.logout())
+      : request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
   forgotPassword: (email: string) =>
     request<{ message: string; devResetCode?: string }>('/api/auth/forgot-password', {
       method: 'POST',
@@ -213,14 +264,20 @@ export const api = {
     }),
 
   listChats: (q?: string) =>
-    request<{ chats: Chat[] }>(`/api/chats${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+    IS_STATIC_DEMO
+      ? Promise.resolve(browserDemo.listChats(q))
+      : request<{ chats: Chat[] }>(`/api/chats${q ? `?q=${encodeURIComponent(q)}` : ''}`),
   createChat: (payload?: Partial<Pick<Chat, 'title' | 'modelId' | 'personaId' | 'systemPrompt' | 'temperature' | 'maxContextMessages'>>) =>
-    request<{ chat: Chat }>('/api/chats', {
-      method: 'POST',
-      body: JSON.stringify(payload ?? {}),
-    }),
+    IS_STATIC_DEMO
+      ? Promise.resolve(browserDemo.createChat(payload))
+      : request<{ chat: Chat }>('/api/chats', {
+          method: 'POST',
+          body: JSON.stringify(payload ?? {}),
+        }),
   getChat: (chatId: string) =>
-    request<{ chat: Chat; messages: Message[] }>(`/api/chats/${chatId}`),
+    IS_STATIC_DEMO
+      ? Promise.resolve(browserDemo.getChat(chatId))
+      : request<{ chat: Chat; messages: Message[] }>(`/api/chats/${chatId}`),
   updateChat: (
     chatId: string,
     payload: Partial<
@@ -230,12 +287,16 @@ export const api = {
       >
     >
   ) =>
-    request<{ chat: Chat }>(`/api/chats/${chatId}`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    }),
+    IS_STATIC_DEMO
+      ? Promise.resolve(browserDemo.updateChat(chatId, payload))
+      : request<{ chat: Chat }>(`/api/chats/${chatId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        }),
   deleteChat: (chatId: string) =>
-    request<{ ok: boolean }>(`/api/chats/${chatId}`, { method: 'DELETE' }),
+    IS_STATIC_DEMO
+      ? Promise.resolve(browserDemo.deleteChat(chatId))
+      : request<{ ok: boolean }>(`/api/chats/${chatId}`, { method: 'DELETE' }),
   createShareLink: (chatId: string) =>
     request<{ shareId: string }>(`/api/chats/${chatId}/share`, { method: 'POST' }),
   revokeShareLink: (chatId: string) =>
@@ -252,7 +313,10 @@ export const api = {
     },
     signal: AbortSignal,
     handlers: StreamHandlers
-  ) => readSseStream(`/api/chats/${chatId}/messages/stream`, payload, signal, handlers),
+  ) =>
+    IS_STATIC_DEMO
+      ? runDemoStream(chatId, payload.content, payload.modelId ?? 'nova-fast', signal, handlers)
+      : readSseStream(`/api/chats/${chatId}/messages/stream`, payload, signal, handlers),
 
   regenerateMessage: (
     chatId: string,
@@ -317,7 +381,10 @@ export const api = {
     });
   },
 
-  getPhoneInfo: () => request<PhoneBridgeInfo>('/api/phone/info'),
+  getPhoneInfo: () =>
+    IS_STATIC_DEMO
+      ? Promise.resolve(browserDemo.getPhoneInfo())
+      : request<PhoneBridgeInfo>('/api/phone/info'),
   createPairCode: () => request<{ code: string; expiresAt: string }>('/api/phone/pair-code', { method: 'POST' }),
   unpairDevice: (deviceId: string) =>
     request<{ ok: boolean }>(`/api/phone/devices/${deviceId}`, { method: 'DELETE' }),
@@ -335,9 +402,14 @@ export const api = {
   getPhoneCommand: (id: string) =>
     request<{ command: PhoneCommandRecord }>(`/api/phone/commands/${id}`),
   listPhoneCommands: () =>
-    request<{ commands: PhoneCommandRecord[] }>('/api/phone/commands'),
+    IS_STATIC_DEMO
+      ? Promise.resolve(browserDemo.listPhoneCommands())
+      : request<{ commands: PhoneCommandRecord[] }>('/api/phone/commands'),
 
-  listContacts: () => request<{ contacts: PhoneContact[] }>('/api/phone/contacts'),
+  listContacts: () =>
+    IS_STATIC_DEMO
+      ? Promise.resolve(browserDemo.listContacts())
+      : request<{ contacts: PhoneContact[] }>('/api/phone/contacts'),
   createContact: (payload: { name: string; alias: string; phoneNumber: string }) =>
     request<{ contact: PhoneContact }>('/api/phone/contacts', {
       method: 'POST',
@@ -346,7 +418,10 @@ export const api = {
   deleteContact: (id: string) =>
     request<{ ok: boolean }>(`/api/phone/contacts/${id}`, { method: 'DELETE' }),
 
-  listRoutines: () => request<{ routines: PhoneRoutine[] }>('/api/phone/routines'),
+  listRoutines: () =>
+    IS_STATIC_DEMO
+      ? Promise.resolve(browserDemo.listRoutines())
+      : request<{ routines: PhoneRoutine[] }>('/api/phone/routines'),
   createRoutine: (payload: { name: string; triggerPhrase: string; actions: RoutineStep[] }) =>
     request<{ routine: PhoneRoutine }>('/api/phone/routines', {
       method: 'POST',
@@ -355,8 +430,14 @@ export const api = {
   deleteRoutine: (id: string) =>
     request<{ ok: boolean }>(`/api/phone/routines/${id}`, { method: 'DELETE' }),
 
-  getUsageStats: () => request<UsageStats>('/api/account/usage'),
-  listPrompts: () => request<{ prompts: PromptTemplate[] }>('/api/prompts'),
+  getUsageStats: () =>
+    IS_STATIC_DEMO
+      ? Promise.resolve(browserDemo.getUsageStats())
+      : request<UsageStats>('/api/account/usage'),
+  listPrompts: () =>
+    IS_STATIC_DEMO
+      ? Promise.resolve(browserDemo.listPrompts())
+      : request<{ prompts: PromptTemplate[] }>('/api/prompts'),
   createPrompt: (payload: { title: string; category: string; content: string }) =>
     request<{ prompt: PromptTemplate }>('/api/prompts', {
       method: 'POST',
@@ -365,7 +446,10 @@ export const api = {
   deletePrompt: (id: string) =>
     request<{ ok: boolean }>(`/api/prompts/${id}`, { method: 'DELETE' }),
 
-  listKnowledge: () => request<{ items: KnowledgeItem[] }>('/api/knowledge'),
+  listKnowledge: () =>
+    IS_STATIC_DEMO
+      ? Promise.resolve(browserDemo.listKnowledge())
+      : request<{ items: KnowledgeItem[] }>('/api/knowledge'),
   addKnowledgeNote: (payload: { title: string; content: string }) =>
     request<{ item: KnowledgeItem }>('/api/knowledge', {
       method: 'POST',
@@ -382,7 +466,10 @@ export const api = {
   deleteKnowledge: (id: string) =>
     request<{ ok: boolean }>(`/api/knowledge/${id}`, { method: 'DELETE' }),
 
-  listAutomations: () => request<{ automations: AutomationItem[] }>('/api/automations'),
+  listAutomations: () =>
+    IS_STATIC_DEMO
+      ? Promise.resolve(browserDemo.listAutomations())
+      : request<{ automations: AutomationItem[] }>('/api/automations'),
   createAutomation: (payload: {
     title: string;
     prompt: string;

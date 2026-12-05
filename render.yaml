@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: novachat-ai
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm --prefix backend install && npm --prefix frontend install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/system/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 10000
+      - key: COOKIE_SECURE
+        value: true
+      - key: AI_MODE
+        value: auto
+      - key: JWT_SECRET
+        generateValue: true
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false

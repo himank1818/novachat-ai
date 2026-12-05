@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express from 'express';
@@ -32,10 +34,12 @@ function isAllowedOrigin(origin: string | undefined): boolean {
 
 export function createApp() {
   const app = express();
+  app.set('trust proxy', 1);
 
   app.use(
     helmet({
       crossOriginResourcePolicy: { policy: 'cross-origin' },
+      contentSecurityPolicy: false,
     })
   );
 
@@ -66,9 +70,21 @@ export function createApp() {
   app.use('/api/automations', automationRouter);
   app.use('/api', messageRouter);
 
-  app.use((_req, res) => {
+  app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API endpoint not found.', code: 'NOT_FOUND' });
   });
+
+  const frontendDist = path.resolve(env.BACKEND_ROOT, '../frontend/dist');
+  if (env.NODE_ENV === 'production' && fs.existsSync(path.join(frontendDist, 'index.html'))) {
+    app.use(express.static(frontendDist));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(frontendDist, 'index.html'));
+    });
+  } else {
+    app.use((_req, res) => {
+      res.status(404).json({ error: 'API endpoint not found.', code: 'NOT_FOUND' });
+    });
+  }
 
   app.use(errorHandler);
   return app;
