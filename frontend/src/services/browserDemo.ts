@@ -11,6 +11,7 @@ import type {
   PhoneContact,
   PhoneRoutine,
   PromptTemplate,
+  ThemeMode,
   UsageStats,
   User,
 } from '../types';
@@ -221,14 +222,29 @@ function parseLocalPhoneCommand(text: string): PhoneCommandPayload | null {
 }
 
 export function buildDemoReply(prompt: string): string {
-  const lower = prompt.toLowerCase();
+  const trimmed = prompt.trim();
+  const lower = trimmed.toLowerCase();
+
+  if (/^(hi|hello|hey|hii+|namaste|hola|yo|good\s*(morning|afternoon|evening)|kaise\s*ho|kya\s*haal)[!?. ]*$/i.test(trimmed)) {
+    return `Hello! Main **NovaChat AI** hoon 👋\n\nAbhi main **GitHub Pages Static Demo Mode** mein chal raha hoon (kyunki GitHub Pages par Node.js backend nahi hota).\n\n- Aap yahan **Markdown**, **tables**, **HTML/Mermaid Canvas**, **Voice**, aur **Phone deep-links** (jaise \`"Open YouTube"\` ya \`"Call 9876543210"\`) test kar sakte hain.\n- **Live Gemini AI** replies ke liye apni app ko **Render** par deploy karein (\`render.yaml\` repo mein ready hai).`;
+  }
   if (lower.includes('table') || lower.includes('compare')) {
     return `Here is a comparison table *(GitHub Pages Demo Mode)*:\n\n| Feature | GitHub Pages Demo | Full-Stack Render Deploy |\n| :--- | :--- | :--- |\n| **3D UI & Canvas** | Yes | Yes |\n| **Live Gemini AI** | Requires Backend | **Live Streaming** |\n| **SQLite + Auth** | Local Browser Storage | **Persistent Server DB** |`;
   }
-  if (lower.includes('html') || lower.includes('canvas')) {
+  if (lower.includes('html') || lower.includes('canvas') || lower.includes('chart') || lower.includes('diagram')) {
     return `Try clicking **Open in Canvas** on this block:\n\n\`\`\`html\n<div style="font-family:sans-serif;padding:24px;text-align:center;">\n  <h2 style="color:#4f46e5;">NovaChat Live Canvas</h2>\n  <p>Edit this HTML live in the Canvas tab!</p>\n</div>\n\`\`\``;
   }
-  return `You asked: **"${prompt}"**\n\n*(Running in GitHub Pages Static Demo Mode — connect a Render/Railway backend with \`render.yaml\` for Live Gemini AI & server persistence.)*\n\n\`\`\`typescript\nexport const helloNova = (name: string) => \`Hello, \${name}!\`;\n\`\`\``;
+  if (/^\s*\d+(\.\d+)?\s*[+\-*/]\s*\d+(\.\d+)?\s*\??\s*$/.test(trimmed)) {
+    const match = trimmed.match(/(\d+(?:\.\d+)?)\s*([+\-*/])\s*(\d+(?:\.\d+)?)/);
+    if (match) {
+      const a = Number(match[1]);
+      const b = Number(match[3]);
+      const op = match[2];
+      const res = op === '+' ? a + b : op === '-' ? a - b : op === '*' ? a * b : b !== 0 ? a / b : 'undefined';
+      return `**Result:** \`${a} ${op} ${b} = ${res}\`\n\n*(Answered in Static Demo Mode — deploy on Render with \`GEMINI_API_KEY\` for full Live AI answers.)*`;
+    }
+  }
+  return `You asked: **"${trimmed}"**\n\nAbhi ye **GitHub Pages Static Demo Mode** (` + '`Mock`' + `) mein chal raha hai — yahan real Gemini API server connected nahi hai, isliye sirf local demo replies aa rahe hain.\n\n**Real Live Gemini AI** phone aur desktop par chalane ke liye:\n1. \`https://render.com/deploy?repo=https://github.com/himank1818/novachat-ai\` kholein\n2. Apni \`GEMINI_API_KEY\` add karke **Deploy** karein\n3. Render ka live URL phone par kholein!`;
 }
 
 export const browserDemo = {
@@ -337,6 +353,77 @@ export const browserDemo = {
   listContacts: () => ({ contacts: loadState().contacts }),
   listRoutines: () => ({ routines: loadState().routines }),
   listPhoneCommands: () => ({ commands: loadState().commands }),
+  updateProfile: (payload: { name?: string; defaultInstructions?: string; preferredTheme?: ThemeMode }) => {
+    const s = loadState();
+    if (s.user) {
+      s.user = { ...s.user, ...payload };
+      saveState(s);
+    }
+    return { user: s.user! };
+  },
+  sendFeedback: (messageId: string, feedback: 'up' | 'down' | null) => {
+    const s = loadState();
+    for (const cid of Object.keys(s.messages)) {
+      s.messages[cid] = s.messages[cid].map((m) => (m.id === messageId ? { ...m, feedback } : m));
+    }
+    saveState(s);
+    return { ok: true, feedback };
+  },
+  getLastUserPrompt: (chatId: string) => {
+    const s = loadState();
+    const msgs = s.messages[chatId] ?? [];
+    const lastUser = [...msgs].reverse().find((m) => m.role === 'user');
+    return lastUser?.content ?? 'Hello';
+  },
+  replaceLastAssistantReply: (chatId: string, modelId: string) => {
+    const s = loadState();
+    const msgs = s.messages[chatId] ?? [];
+    const now = new Date().toISOString();
+    const lastUser = [...msgs].reverse().find((m) => m.role === 'user') ?? {
+      id: `u-${Date.now()}`,
+      chatId,
+      role: 'user' as const,
+      content: 'Hello',
+      modelId: null,
+      attachments: [],
+      status: 'complete' as const,
+      feedback: null,
+      createdAt: now,
+    };
+    const withoutLastAi = msgs.length > 0 && msgs[msgs.length - 1].role === 'assistant' ? msgs.slice(0, -1) : msgs;
+    const phoneCommand = parseLocalPhoneCommand(lastUser.content);
+    const aiText = phoneCommand
+      ? `**Phone Command Ready:** ${phoneCommand.summary}\n\nClick **Open on Phone** below to execute.`
+      : buildDemoReply(lastUser.content);
+    const aiMsg: Message = {
+      id: `a-${Date.now()}`,
+      chatId,
+      role: 'assistant',
+      content: aiText,
+      modelId,
+      attachments: [],
+      phoneCommand,
+      status: 'complete',
+      feedback: null,
+      createdAt: now,
+    };
+    s.messages[chatId] = [...withoutLastAi, aiMsg];
+    saveState(s);
+    return {
+      userMsg: lastUser,
+      aiMsg,
+      chatTitle: s.chats.find((c) => c.id === chatId)?.title || 'Chat',
+    };
+  },
+  editDemoTurn: (chatId: string, messageId: string, content: string, modelId: string) => {
+    const s = loadState();
+    const msgs = s.messages[chatId] ?? [];
+    const idx = msgs.findIndex((m) => m.id === messageId);
+    const prefix = idx >= 0 ? msgs.slice(0, idx) : msgs;
+    s.messages[chatId] = prefix;
+    saveState(s);
+    return browserDemo.saveDemoTurn(chatId, content, modelId);
+  },
   saveDemoTurn: (chatId: string, userContent: string, modelId: string) => {
     const s = loadState();
     const now = new Date().toISOString();

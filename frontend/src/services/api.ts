@@ -190,6 +190,64 @@ async function runDemoStream(
   });
 }
 
+async function runDemoRegenerate(
+  chatId: string,
+  modelId: string,
+  signal: AbortSignal,
+  handlers: StreamHandlers
+): Promise<void> {
+  const { userMsg, aiMsg, chatTitle } = browserDemo.replaceLastAssistantReply(chatId, modelId);
+  handlers.onMeta?.({
+    userMessage: userMsg,
+    assistantMessageId: aiMsg.id,
+    modelId,
+    chatTitle,
+    phoneCommand: aiMsg.phoneCommand,
+  });
+  const tokens = aiMsg.content.match(/\S+\s*/g) ?? [aiMsg.content];
+  for (const tok of tokens) {
+    if (signal.aborted) break;
+    handlers.onChunk?.(tok);
+    await new Promise((r) => setTimeout(r, 12));
+  }
+  handlers.onDone?.({
+    messageId: aiMsg.id,
+    status: signal.aborted ? 'stopped' : 'complete',
+    mode: 'mock',
+    createdAt: aiMsg.createdAt,
+  });
+}
+
+async function runDemoEditStream(
+  chatId: string,
+  messageId: string,
+  content: string,
+  modelId: string,
+  signal: AbortSignal,
+  handlers: StreamHandlers
+): Promise<void> {
+  const { userMsg, aiMsg, chatTitle } = browserDemo.editDemoTurn(chatId, messageId, content, modelId);
+  handlers.onMeta?.({
+    userMessage: userMsg,
+    assistantMessageId: aiMsg.id,
+    modelId,
+    chatTitle,
+    phoneCommand: aiMsg.phoneCommand,
+  });
+  const tokens = aiMsg.content.match(/\S+\s*/g) ?? [aiMsg.content];
+  for (const tok of tokens) {
+    if (signal.aborted) break;
+    handlers.onChunk?.(tok);
+    await new Promise((r) => setTimeout(r, 12));
+  }
+  handlers.onDone?.({
+    messageId: aiMsg.id,
+    status: signal.aborted ? 'stopped' : 'complete',
+    mode: 'mock',
+    createdAt: aiMsg.createdAt,
+  });
+}
+
 export const api = {
   getSystemModels: () =>
     IS_STATIC_DEMO
@@ -248,10 +306,12 @@ export const api = {
     defaultInstructions?: string;
     preferredTheme?: ThemeMode;
   }) =>
-    request<{ user: User }>('/api/account/profile', {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    }),
+    IS_STATIC_DEMO
+      ? Promise.resolve(browserDemo.updateProfile(payload))
+      : request<{ user: User }>('/api/account/profile', {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        }),
   changePassword: (payload: { currentPassword: string; newPassword: string }) =>
     request<{ message: string }>('/api/account/change-password', {
       method: 'POST',
@@ -323,7 +383,10 @@ export const api = {
     payload: { modelId?: string },
     signal: AbortSignal,
     handlers: StreamHandlers
-  ) => readSseStream(`/api/chats/${chatId}/regenerate`, payload, signal, handlers),
+  ) =>
+    IS_STATIC_DEMO
+      ? runDemoRegenerate(chatId, payload.modelId ?? 'gemini-3.5-flash-lite', signal, handlers)
+      : readSseStream(`/api/chats/${chatId}/regenerate`, payload, signal, handlers),
 
   editAndStreamMessage: (
     chatId: string,
@@ -332,12 +395,21 @@ export const api = {
     signal: AbortSignal,
     handlers: StreamHandlers
   ) =>
-    readSseStream(
-      `/api/chats/${chatId}/messages/${messageId}/edit-stream`,
-      payload,
-      signal,
-      handlers
-    ),
+    IS_STATIC_DEMO
+      ? runDemoEditStream(
+          chatId,
+          messageId,
+          payload.content,
+          payload.modelId ?? 'gemini-3.5-flash-lite',
+          signal,
+          handlers
+        )
+      : readSseStream(
+          `/api/chats/${chatId}/messages/${messageId}/edit-stream`,
+          payload,
+          signal,
+          handlers
+        ),
 
   compareModels: (payload: { content: string; modelIds: [string, string] }) =>
     request<{ results: CompareResult[] }>('/api/compare', {
@@ -346,13 +418,15 @@ export const api = {
     }),
 
   sendFeedback: (messageId: string, feedback: 'up' | 'down' | null) =>
-    request<{ ok: boolean; feedback: 'up' | 'down' | null }>(
-      `/api/messages/${messageId}/feedback`,
-      {
-        method: 'PATCH',
-        body: JSON.stringify({ feedback }),
-      }
-    ),
+    IS_STATIC_DEMO
+      ? Promise.resolve(browserDemo.sendFeedback(messageId, feedback))
+      : request<{ ok: boolean; feedback: 'up' | 'down' | null }>(
+          `/api/messages/${messageId}/feedback`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify({ feedback }),
+          }
+        ),
 
   reportMessage: (
     messageId: string,
